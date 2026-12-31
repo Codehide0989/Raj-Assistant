@@ -70,6 +70,27 @@ private val HudRed = Color(0xFFFF4350)
 private val HudPanel = Color(0xF20A1420)
 private val HudLine = Color(0x665FE1FF)
 
+/** Short numbered instructions shared by onboarding and update screens. */
+@Composable
+internal fun Steps(all: List<String>) {
+    if (all.isEmpty()) return
+    val p = LocalPaints.current
+    Column(Modifier.padding(top = 12.dp), Arrangement.spacedBy(8.dp)) {
+        all.forEachIndexed { i, text ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                Box(
+                    Modifier
+                        .padding(top = 1.dp, end = 12.dp)
+                        .size(24.dp)
+                        .background(p.sunk, CircleShape),
+                    Alignment.Center,
+                ) { Words("${i + 1}", style = Type.small) }
+                Words(text, Modifier.weight(1f))
+            }
+        }
+    }
+}
+
 @Composable
 private fun HudOrb(star: StarState, still: Boolean, sizeDp: androidx.compose.ui.unit.Dp) {
     val spin = rememberInfiniteTransition(label = "hud-spin")
