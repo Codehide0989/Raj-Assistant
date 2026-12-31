@@ -155,6 +155,10 @@ data class Task(
 data class Prefs(
     val look: Look = Look.SYSTEM,
     val calm: Boolean = false,
+    val ownerName: String = "",
+    val aiSource: String = "auto",
+    val geminiModel: String = "gemini-3.5-flash-lite",
+    val persona: String = "calm",
     val companion: Boolean = true,
     /** Whether a message waits for a yes before it goes out. */
     val sendAsk: Boolean = true,
@@ -192,8 +196,12 @@ data class Prefs(
     val places: Map<String, String> = emptyMap(),
     val left: Boolean = false,
 ) {
-    /** The English she listens for. Whoever chose another language in an earlier version is back to English. */
-    val tongue: String get() = if (language.startsWith("en")) language else "en-IN"
+    /** The speech locale she listens for. Hinglish uses Hindi recognition when available. */
+    val tongue: String get() = when {
+        language == "hinglish" || language == "hi-IN" -> "hi-IN"
+        language.startsWith("en") -> language
+        else -> "en-IN"
+    }
 }
 
 @Serializable data class Shelved(val routines: List<Routine> = emptyList())
