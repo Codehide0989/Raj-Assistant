@@ -2,9 +2,8 @@ name: Build
 
 on:
   push:
-    branches: [main]
-    paths-ignore: ['**.md', 'docs/**', 'news.json']
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -14,16 +13,19 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  engine:
-    name: Engine tests
+  test-and-build:
+    name: Test and build debug APK
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
         with: { distribution: temurin, java-version: 21 }
       - uses: gradle/actions/setup-gradle@v6
-      - run: ./gradlew :engine:test
+
+      - name: Run tests
+        run: ./gradlew test
+
       # Everyone can read these on the page of the change, also without signing in.
       - name: Name the tests that failed
         if: failure()
@@ -38,15 +40,12 @@ jobs:
                       print(f"::error title={case.get('classname').split('.')[-1]}.{case.get('name')}::{why}")
           EOF
 
-  app:
-    name: App
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-java@v6
-        with: { distribution: temurin, java-version: 21 }
-      - uses: gradle/actions/setup-gradle@v6
-      - run: ./gradlew :app:assembleDebug :playground:assembleDebug
+      - name: Build debug APK
+        run: ./gradlew :app:assembleDebug
+
       - uses: actions/upload-artifact@v7
-        with: { name: tara-debug, path: app/build/outputs/apk/debug/app-debug.apk }
+        if: success()
+        with:
+          name: tara-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error

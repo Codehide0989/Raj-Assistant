@@ -1,18 +1,18 @@
 package dev.tara.app.ui
 
 import android.app.Activity
+import android.content.Context
+import android.speech.tts.TextToSpeech
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -27,131 +27,439 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.compose.LifecycleResumeEffect
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.tara.app.Bars
+import dev.tara.app.Feet
 import dev.tara.app.Tara
 import dev.tara.app.data.Need
 import dev.tara.app.data.Prefs
-import dev.tara.engine.Domain
-import kotlin.math.sin
+import dev.tara.engine.Wire
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.util.Locale
 
-/** One thing Tara asks for on the first day, with what it is good for and what it is never used for. */
-private class Ask(val d: Domain, val glyph: Glyph, val big: String, val why: String, val never: String?, val yes: String, val need: Need?)
+private val HudInk = Color(0xFFB6CAD5)
+private val HudDim = Color(0xFF7C94A2)
+private val HudCyan = Color(0xFF5FE1FF)
+private val HudAmber = Color(0xFFFFB454)
+private val HudRed = Color(0xFFFF4350)
+private val HudPanel = Color(0xF20A1420)
+private val HudLine = Color(0x665FE1FF)
 
-private val ASKS = listOf(
-    Ask(Domain.SOUND, Glyph.MIC, "Can I listen?", "Then you just talk. I hear you in every app, for as long as I’m awake, and you can pause me with one tap.", "Sound becomes words on your phone wherever it can. Nothing is recorded.", "Let her listen", Need.MIC),
-    Ask(Domain.APPS, Glyph.TAP, "Can I use the screen?", "I press, type and scroll in any app, play your games, and know what you mean by “this”.", "I never type passwords, never pay, and stay out of banking apps. Touch the screen and I stop.", "Open the switch", Need.HANDS),
-    Ask(Domain.PEOPLE, Glyph.BELL, "And your notifications?", "I show you who wrote, tell you what matters, and send a reply once you’ve said yes.", "Codes, card numbers and phone numbers stay on this phone.", "Open the switch", Need.NOTICES),
-    Ask(Domain.TIME, Glyph.SUN, "May I stay awake?", "Phones put apps to sleep to save battery, and then I’d stop hearing you after a while. This keeps me up until you pause me.", "While nobody talks I do next to nothing, so it costs little battery.", "Let her stay awake", Need.STAY),
-    Ask(Domain.ANSWERS, Glyph.KEY, "One key for the rest", "With a free key from FreeAI I answer anything, write for you, draw, and find my way through apps I’ve never seen.", "FreeAI is a separate free service and has nothing to do with me. You’ll read what that means before you connect. Without it I still do all my own things.", "Connect FreeAI", null),
-)
-
-/** What to tap, in order. The numbers matter here, because one thing leads to the next. */
+/** Short numbered instructions shared by onboarding and update screens. */
 @Composable
 internal fun Steps(all: List<String>) {
     if (all.isEmpty()) return
     val p = LocalPaints.current
     Column(Modifier.padding(top = 12.dp), Arrangement.spacedBy(8.dp)) {
-        all.forEachIndexed { i, s -> Row(verticalAlignment = Alignment.Top) {
-            Box(Modifier.padding(top = 1.dp, end = 12.dp).size(24.dp).background(p.sunk, androidx.compose.foundation.shape.CircleShape), Alignment.Center) { Words("${i + 1}", style = Type.small) }
-            Words(s, Modifier.weight(1f))
-        } }
+        all.forEachIndexed { i, text ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                Box(
+                    Modifier
+                        .padding(top = 1.dp, end = 12.dp)
+                        .size(24.dp)
+                        .background(p.sunk, CircleShape),
+                    Alignment.Center,
+                ) { Words("${i + 1}", style = Type.small) }
+                Words(text, Modifier.weight(1f))
+            }
+        }
     }
 }
 
-/** The first minute with Tara. Everything here can be skipped, and is asked for again when it is needed. */
+@Composable
+private fun HudOrb(star: StarState, still: Boolean, sizeDp: androidx.compose.ui.unit.Dp) {
+    val spin = rememberInfiniteTransition(label = "hud-spin")
+    val angle by spin.animateFloat(0f, 360f, infiniteRepeatable(tween(24000, easing = LinearEasing)), label = "hud-angle")
+    Box(Modifier.size(sizeDp), Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val c = center
+            val r = size.minDimension / 2f
+            drawCircle(HudLine, r * .82f, c, style = Stroke(1.dp.toPx()))
+            drawCircle(HudLine.copy(alpha = .45f), r * .66f, c, style = Stroke(1.dp.toPx()))
+            drawCircle(HudCyan.copy(alpha = .12f), r * .92f, c)
+            for (i in 0 until 24) {
+                val a = (i * 15f + if (still) 0f else angle) * Math.PI.toFloat() / 180f
+                val inner = r * if (i % 6 == 0) .68f else .75f
+                val outer = r * .82f
+                drawLine(
+                    HudCyan.copy(alpha = if (i % 6 == 0) .85f else .38f),
+                    Offset(c.x + kotlin.math.cos(a) * inner, c.y + kotlin.math.sin(a) * inner),
+                    Offset(c.x + kotlin.math.cos(a) * outer, c.y + kotlin.math.sin(a) * outer),
+                    1.dp.toPx(),
+                    StrokeCap.Round,
+                )
+            }
+        }
+        Star(star, sizeDp * .58f)
+    }
+}
+
+@Composable
+private fun HudCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) =
+    Column(
+        modifier
+            .fillMaxWidth()
+            .border(1.dp, HudLine, RoundedCornerShape(24.dp))
+            .background(HudPanel, RoundedCornerShape(24.dp))
+            .padding(horizontal = 18.dp, vertical = 16.dp),
+    ) { content() }
+
+@Composable
+private fun Progress(at: Int) {
+    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp)) {
+        repeat(9) { i ->
+            val done = i < at
+            val now = i == at
+            Box(
+                Modifier
+                    .weight(1f)
+                    .size(0.dp, 3.dp)
+                    .background(if (done) HudCyan else if (now) HudCyan.copy(alpha = .8f) else HudCyan.copy(alpha = .16f), CircleShape),
+            )
+        }
+    }
+}
+
+/** Raj's first-run setup, kept to one portrait screen with a calm, skippable flow. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HelloView(prefs: Prefs, done: () -> Unit) {
-    val sky = LocalHeaven.current; val p = LocalPaints.current; val still = LocalStill.current; val c = LocalContext.current
+    val c = LocalContext.current
+    val still = LocalStill.current
+    val scope = rememberCoroutineScope()
     var at by rememberSaveable { mutableIntStateOf(0) }
-    var link by rememberSaveable { mutableStateOf(false) }
+    var owner by rememberSaveable { mutableStateOf(prefs.ownerName) }
+    var source by rememberSaveable { mutableStateOf(prefs.aiSource) }
+    var geminiKey by rememberSaveable { mutableStateOf("") }
+    var freeKey by rememberSaveable { mutableStateOf("") }
+    var language by rememberSaveable { mutableStateOf(if (prefs.language.isBlank()) "hinglish" else prefs.language) }
+    var persona by rememberSaveable { mutableStateOf(prefs.persona) }
+    var testing by remember { mutableStateOf(false) }
+    var testResult by remember { mutableStateOf<String?>(null) }
+    var testJob by remember { mutableStateOf<Job?>(null) }
+    var typed by remember { mutableStateOf("") }
     var beat by remember { mutableIntStateOf(0) }
-    LifecycleResumeEffect(Unit) { beat++; onPauseOrDispose { } }
-    // Some phones say nothing when a switch was turned on beside the app, so this page keeps looking by itself.
-    androidx.compose.runtime.LaunchedEffect(at) { while (at in 1..ASKS.size) { kotlinx.coroutines.delay(700); beat++ } }
-    if (link) { ConnectView({ link = false }) { link = false; at = ASKS.size + 1 }; return }
-    // Being allowed to listen isn't the same as having been told to. That page shows until she is awake.
-    fun has(a: Ask) = beat >= 0 && if (a.need != null) Allow.has(c, a.need) && (a.need != Need.MIC || prefs.awake) else prefs.link != null
-    BackHandler(at > 0) { at-- }
-    /** The next thing that still has to be asked. What is already allowed needs no page. */
-    fun next(from: Int): Int = (from + 1..ASKS.size).firstOrNull { !has(ASKS[it - 1]) } ?: (ASKS.size + 1)
-    dev.tara.app.Bars(sky.dim); dev.tara.app.Feet(true)
-    val wind = sway(still); val star = remember { StarState() }
-    val ask = ASKS.getOrNull(at - 1); val given = ask != null && has(ask)
-    star.mood = when { at == 0 -> Mood.HAPPY; ask == null -> Mood.HAPPY; given -> Mood.HAPPY; at == 1 -> Mood.LISTENING; else -> Mood.ASKING }; star.gaze = Offset(0f, if (at == 0) 0f else .35f)
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        Sky(sky, Modifier.fillMaxSize(), still, .20f)
-        val short = maxHeight < 640.dp
-        val size by animateDpAsState(if (short) 104.dp else if (at == 0) 216.dp else 148.dp, if (still) snap() else spring(dampingRatio = .6f, stiffness = 180f), label = "her")
-        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing), horizontalAlignment = Alignment.CenterHorizontally) {
-            // Her kites are the steps: pale while they are still ahead, coloured once they are done.
-            Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp).semantics { contentDescription = "Step ${at.coerceAtMost(ASKS.size)} of ${ASKS.size}" }, verticalAlignment = Alignment.CenterVertically) {
-                Row(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) { if (at > 0) ASKS.forEachIndexed { i, a -> val g = p.of(a.d); Canvas(Modifier.size(44.dp, 56.dp).graphicsLayer { alpha = if (i == at - 1 || has(a)) 1f else .45f; translationY = sin(wind() * 1.2f + i) * 3 * density }) { patang(center, this.size.width * .74f, if (has(a)) g else Pigment(g.pale, g.pale, g.deep, g.deep), if (has(a)) Glyph.CHECK else a.glyph, 0f, 0f) } } }
-                if (at in 1..ASKS.size) Tinted(sky.ink) { Press("Skip all", tone = Tone.QUIET) { done() } }
+    val star = remember { StarState() }
+    star.mood = when (at) {
+        0, 8 -> Mood.HAPPY
+        1, 7 -> Mood.ASKING
+        3, 4 -> Mood.WORKING
+        else -> Mood.IDLE
+    }
+
+    LaunchedEffect(at) {
+        if (at == 0) {
+            delay(1500)
+            at = 1
+        }
+    }
+    LaunchedEffect(at) {
+        val line = when (at) {
+            0 -> "Booting Raj"
+            1 -> "Scanning your phone"
+            2 -> "What should I call you?"
+            3 -> "Choose how Raj thinks"
+            4 -> "Secure key check"
+            5 -> "Your privacy, clearly"
+            6 -> "Which language feels natural?"
+            7 -> "Your voice, your style"
+            8 -> "Ready to begin"
+            else -> ""
+        }
+        typed = ""
+        line.forEachIndexed { i, _ ->
+            delay(if (still) 0 else 24)
+            typed = line.take(i + 1)
+        }
+    }
+    BackHandler(at > 1) { at-- }
+
+    val missing = buildList {
+        if (!Allow.has(c, Need.MIC)) add(Need.MIC)
+        if (!Allow.has(c, Need.HANDS)) add(Need.HANDS)
+        if (!Allow.has(c, Need.NOTICES)) add(Need.NOTICES)
+        if (!Allow.has(c, Need.STAY)) add(Need.STAY)
+    }
+
+    Bars(true)
+    Feet(true)
+    Box(Modifier.fillMaxSize().background(Color(0xFF02060A))) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .padding(top = 36.dp)
+                .background(
+                    androidx.compose.ui.graphics.Brush.radialGradient(
+                        0f to HudCyan.copy(alpha = .08f),
+                        .55f to Color.Transparent,
+                    ),
+                ),
+        )
+        Column(
+            Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(horizontal = 18.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Words("RAJ / SYSTEM", style = Type.smallStrong, color = HudCyan)
+                Box(Modifier.weight(1f))
+                if (at > 0 && at < 8) Press("Skip", tone = Tone.QUIET) { done() }
             }
-            Box(Modifier.weight(1f).heightIn(min = 90.dp), Alignment.Center) { Box(Modifier.graphicsLayer { translationY = sin(wind() * 1.3f) * 6 * density }) { Star(star, size) } }
-            AnimatedContent(at, transitionSpec = { if (still) fadeIn(snap()) togetherWith fadeOut(snap()) else (slideInHorizontally { it / 3 } + fadeIn()) togetherWith (slideOutHorizontally { -it / 3 } + fadeOut()) }, label = "page", modifier = Modifier.widthIn(max = 560.dp)) { n ->
-                val a = ASKS.getOrNull(n - 1); val ok = a != null && has(a)
-                Sheet(Modifier.padding(bottom = 12.dp)) {
-                    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 10.dp)) {
-                        when {
-                            n == 0 -> {
-                                Flex("Hi, I’m Tara", Modifier.fillMaxWidth(), max = 56.sp, lines = 1, weight = 880f, title = true)
-                                Words("Tell me what you need and I do it, here on your phone. Settings, messages, apps, games, even drawings.", Modifier.padding(top = 8.dp), Type.line)
-                                Row(Modifier.padding(top = 20.dp), Arrangement.spacedBy(10.dp)) { Press("Get to know me", tone = Tone.MAIN) { at = next(0) }; Press("Skip", tone = Tone.QUIET) { done() } }
-                            }
-                            a != null -> {
-                                Flex(if (ok) "Thank you" else a.big, Modifier.fillMaxWidth(), max = 46.sp, lines = 2, weight = 870f, title = true)
-                                Words(if (ok) a.why.replace("Then you", "Now you") else a.why, Modifier.padding(top = 8.dp), Type.line)
-                                a.never?.let { Words(it, Modifier.padding(top = 8.dp), color = p.soft) }
-                                if (!ok && a.need != null) Steps(Allow.steps(a.need))
-                                if (!ok && (a.need == Need.HANDS || a.need == Need.NOTICES) && Allow.restricted(c)) { Words("If Android says “Restricted setting”", Modifier.padding(top = 16.dp), Type.strong); Steps(Allow.unlock()) }
-                                // Being understood starts with the right language.
-                                if (ok && a.need == Need.MIC) { Words("The language I understand", Modifier.padding(top = 14.dp), Type.strong); Choice(TONGUES.take(1), prefs.tongue) { v -> Tara.store.prefs.change { it.copy(language = v) } } }
-                                FlowRow(Modifier.padding(top = 18.dp), Arrangement.spacedBy(10.dp), Arrangement.spacedBy(8.dp)) {
-                                    if (ok) Press("Next", tone = Tone.MAIN) { at = next(at) }
-                                    else { Press(a.yes, glyph = a.glyph, tone = Tone.MAIN) { if (a.need == null) link = true else { if (!Allow.has(c, a.need)) (c as? Activity)?.let { Allow.ask(it, a.need) }; if (a.need == Need.MIC) Tara.wake(true) } }; Press("Not now", tone = Tone.QUIET) { at = next(at) } }
-                                    if (!ok && (a.need == Need.HANDS || a.need == Need.NOTICES) && Allow.restricted(c)) Press("App info", tone = Tone.QUIET) { (c as? Activity)?.let(Allow::appPage) }
+            Progress(at.coerceIn(0, 8))
+
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                val orbSize = if (maxHeight < 560.dp) 112.dp else 180.dp
+                Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(Modifier.weight(.72f).fillMaxWidth(), Alignment.Center) { HudOrb(star, still, orbSize) }
+                    AnimatedContent(
+                        at,
+                        modifier = Modifier.weight(1.28f).fillMaxWidth(),
+                        label = "raj-onboarding",
+                    ) { stage ->
+                        Column(
+                            Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState()),
+                            horizontalAlignment = Alignment.Start,
+                        ) {
+                            when (stage) {
+                                0 -> {
+                                    HudCard {
+                                        Words("BOOT", style = Type.smallStrong, color = HudCyan)
+                                        Words(typed + (if (typed.isNotEmpty()) "|" else ""), Modifier.padding(top = 8.dp), Type.line, HudInk)
+                                    }
+                                    Box(Modifier.fillMaxWidth().padding(top = 14.dp), Alignment.Center) {
+                                        Press("Tap to skip", tone = Tone.QUIET) { at = 1 }
+                                    }
                                 }
-                            }
-                            else -> {
-                                Flex("That’s all", Modifier.fillMaxWidth(), max = 56.sp, lines = 1, weight = 880f, title = true)
-                                if (prefs.awake) {
-                                    val said by Tara.ears.words.collectAsStateWithLifecycle(); val wrong by Tara.ears.trouble.collectAsStateWithLifecycle()
-                                    Words(wrong ?: if (said.isBlank()) "I’m listening. Say anything, and what I hear shows up here." else "“$said”", Modifier.padding(top = 8.dp), Type.line)
-                                    Words("Talk to me in any app, no name needed. My star sits at the edge of the screen: tap it to ask, hold it to pause me. Touch the screen and I stop.", Modifier.padding(top = 8.dp, bottom = 6.dp), color = p.soft)
-                                } else Words("Try one of these, or type anything.", Modifier.padding(top = 8.dp, bottom = 6.dp), Type.line)
-                                // Whoever skipped something should know what won't work, and how to get back to it.
-                                val open = ASKS.withIndex().filter { (_, x) -> !has(x) && (x.need == Need.HANDS || x.need == Need.MIC || x.need == null) }
-                                open.forEach { (i, x) -> Line(when (x.need) { Need.HANDS -> "I can’t press or scroll yet"; Need.MIC -> "I can’t hear you yet"; else -> "I only know simple things yet" }, when (x.need) { Need.HANDS -> "Give me the screen, and I work in every app"; Need.MIC -> "Let me listen, and you just talk"; else -> "Connect FreeAI, it’s free and takes a minute" }, lead = { Chit(x.glyph, p.of(x.d), true) }, act = { at = i + 1 }) }
-                                (if (prefs.link != null) listOf("draw a whale", "turn on dark theme", "play chess for me", "set a timer for 5 minutes") else listOf("turn on the torch", "set a timer for 5 minutes", "how much battery is left", "18% of 2450")).take(if (open.isEmpty()) 4 else 2).forEach { s -> Line(s.replaceFirstChar(Char::uppercase), act = { done(); Tara.runner.run(Tara.read(s)) }) { Icon(Glyph.FORWARD, color = p.soft, size = 18.dp) } }
-                                Row(Modifier.padding(top = 10.dp)) { Press("Start", tone = Tone.MAIN) { done() } }
+                                1 -> {
+                                    HudCard {
+                                        Words("System scan", style = Type.line, color = HudInk)
+                                        val checks = listOf(
+                                            Need.MIC to "Microphone",
+                                            Need.HANDS to "Screen access",
+                                            Need.NOTICES to "Notifications",
+                                            Need.STAY to "Battery access",
+                                        )
+                                        checks.forEachIndexed { i, (need, label) ->
+                                            val ok = beat >= 0 && Allow.has(c, need)
+                                            Row(Modifier.fillMaxWidth().padding(top = if (i == 0) 14.dp else 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                Box(Modifier.size(10.dp).background(if (ok) Color(0xFF45F0A8) else HudAmber, CircleShape))
+                                                Words(label, Modifier.padding(start = 10.dp).weight(1f), Type.strong, HudInk)
+                                                Words(if (ok) "READY" else "MISSING", style = Type.smallStrong, color = if (ok) Color(0xFF45F0A8) else HudAmber)
+                                            }
+                                        }
+                                        if (missing.isNotEmpty()) {
+                                            FlowRow(Modifier.padding(top = 14.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
+                                                missing.take(4).forEach { need ->
+                                                    Press(Allow.name(need), enabled = true) {
+                                                        (c as? Activity)?.let { Allow.ask(it, need) }
+                                                        beat++
+                                                    }
+                                                }
+                                            }
+                                        } else Words("No required permission is missing.", Modifier.padding(top = 12.dp), Type.small, HudDim)
+                                    }
+                                }
+                                2 -> {
+                                    HudCard {
+                                        Words("Your name", style = Type.line, color = HudInk)
+                                        Words("Raj will use this only on this phone.", Modifier.padding(top = 6.dp), Type.small, HudDim)
+                                        Field(owner, "What should I call you?", Modifier.padding(top = 14.dp)) { owner = it.take(40) }
+                                    }
+                                }
+                                3 -> {
+                                    HudCard {
+                                        Words("AI source", style = Type.line, color = HudInk)
+                                        Words("Choose Gemini, FreeAI, or Auto.", Modifier.padding(top = 6.dp), Type.small, HudDim)
+                                        Choice(
+                                            listOf("gemini" to "Gemini", "freeai" to "FreeAI", "auto" to "Auto"),
+                                            source,
+                                        ) { source = it }
+                                    }
+                                }
+                                4 -> {
+                                    HudCard {
+                                        Words("Link and test", style = Type.line, color = HudInk)
+                                        if (source == "gemini" || source == "auto") {
+                                            Words("Gemini key", Modifier.padding(top = 10.dp), Type.strong, HudInk)
+                                            Field(geminiKey, "Gemini API key", Modifier.padding(top = 6.dp), done = {}) { geminiKey = it.trim() }
+                                        }
+                                        if (source == "freeai" || source == "auto") {
+                                            Words("FreeAI key", Modifier.padding(top = 10.dp), Type.strong, HudInk)
+                                            Field(freeKey, "FreeAI API key", Modifier.padding(top = 6.dp), done = {}) { freeKey = it.trim() }
+                                        }
+                                        if (source == "auto") Words("Raj will remember the faster source later.", Modifier.padding(top = 8.dp), Type.small, HudDim)
+                                        testResult?.let { Words(it, Modifier.padding(top = 10.dp), Type.strong, if (it.startsWith("Linked")) Color(0xFF45F0A8) else HudRed) }
+                                        FlowRow(Modifier.padding(top = 12.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
+                                            Press(if (testing) "Testing..." else "Link and test", tone = Tone.MAIN, enabled = !testing) {
+                                                testing = true
+                                                testResult = null
+                                                testJob = scope.launch {
+                                                    val results = mutableListOf<String>()
+                                                    if (source == "gemini" || source == "auto") {
+                                                        val key = geminiKey
+                                                        if (key.isBlank()) results += "Gemini key missing"
+                                                        else {
+                                                            val started = android.os.SystemClock.elapsedRealtime()
+                                                            val (offers, bad) = Tara.talk.check(Wire.GEMINI, key)
+                                                            if (bad != null) results += "Gemini failed"
+                                                            else {
+                                                                val (link, tuneBad) = Tara.talk.tune(Wire.GEMINI, key, offers, prefs.geminiModel) { _, _ -> }
+                                                                if (link != null) {
+                                                                    Tara.vault.putGemini(key)
+                                                                    val ms = android.os.SystemClock.elapsedRealtime() - started
+                                                                    results += "Gemini ${ms} ms"
+                                                                    Tara.store.prefs.change { it.copy(link = link) }
+                                                                } else results += "Gemini ${tuneBad?.snag ?: "not connected"}"
+                                                            }
+                                                        }
+                                                    }
+                                                    if (source == "freeai" || source == "auto") {
+                                                        val key = freeKey
+                                                        if (key.isBlank()) results += "FreeAI key missing"
+                                                        else {
+                                                            val started = android.os.SystemClock.elapsedRealtime()
+                                                            val (offers, bad) = Tara.talk.check(Wire.FREEAI, key)
+                                                            if (bad != null) results += "FreeAI failed"
+                                                            else {
+                                                                val (link, tuneBad) = Tara.talk.tune(Wire.FREEAI, key, offers, null) { _, _ -> }
+                                                                if (link != null) {
+                                                                    Tara.vault.putFreeAI(key)
+                                                                    val ms = android.os.SystemClock.elapsedRealtime() - started
+                                                                    results += "FreeAI ${ms} ms"
+                                                                    Tara.store.prefs.change { it.copy(link = link) }
+                                                                } else results += "FreeAI ${tuneBad?.snag ?: "not connected"}"
+                                                            }
+                                                        }
+                                                    }
+                                                    testResult = if (results.any { it.contains(" ms") }) "Linked • " + results.joinToString(" • ") else "Could not link • " + results.joinToString(" • ")
+                                                    testing = false
+                                                }
+                                            }
+                                            if (source == "auto") Press("Skip for now", tone = Tone.QUIET) { at = 5 }
+                                        }
+                                    }
+                                }
+                                5 -> {
+                                    HudCard {
+                                        Words("Privacy", style = Type.line, color = HudInk)
+                                        Words("What stays on the phone", Modifier.padding(top = 12.dp), Type.strong, HudInk)
+                                        Words("Name, routines, notes, remembered answers and sealed keys stay in this phone's app storage.", Modifier.padding(top = 4.dp), Type.small, HudDim)
+                                        Words("What can go online", Modifier.padding(top = 12.dp), Type.strong, HudInk)
+                                        Words("Only text you ask an AI source to handle. Existing privacy stops remove codes, card numbers and phone numbers before sending.", Modifier.padding(top = 4.dp), Type.small, HudDim)
+                                    }
+                                }
+                                6 -> {
+                                    HudCard {
+                                        Words("Language", style = Type.line, color = HudInk)
+                                        Choice(
+                                            listOf("hinglish" to "Hinglish", "hi-IN" to "Hindi", "en-IN" to "English"),
+                                            language,
+                                        ) { language = it }
+                                    }
+                                }
+                                7 -> {
+                                    HudCard {
+                                        Words("Voice and persona", style = Type.line, color = HudInk)
+                                        Choice(
+                                            listOf("calm" to "Calm", "friendly" to "Friendly", "direct" to "Direct"),
+                                            persona,
+                                        ) { persona = it }
+                                        VoicePreview(language)
+                                        Words("Spoken replies stay short and use the user's language.", Modifier.padding(top = 10.dp), Type.small, HudDim)
+                                    }
+                                }
+                                8 -> {
+                                    HudCard {
+                                        Words("Raj is ready", style = Type.line, color = HudInk)
+                                        Words(if (owner.isBlank()) "Tap Start to begin." else "Welcome, $owner.", Modifier.padding(top = 8.dp), Type.line, HudCyan)
+                                        Words("You can change every permission and AI setting later.", Modifier.padding(top = 6.dp), Type.small, HudDim)
+                                        Press("Start", Modifier.padding(top = 16.dp), tone = Tone.MAIN) {
+                                            testJob?.cancel()
+                                            Tara.store.prefs.change {
+                                                it.copy(
+                                                    met = true,
+                                                    ownerName = owner.trim(),
+                                                    aiSource = source,
+                                                    language = language,
+                                                    persona = persona,
+                                                )
+                                            }
+                                            done()
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
+
+            if (at in 1..7) {
+                Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), Arrangement.spacedBy(10.dp)) {
+                    if (at > 1) Press("Back", tone = Tone.QUIET) { at-- }
+                    Box(Modifier.weight(1f))
+                    Press("Continue", tone = Tone.MAIN, enabled = at != 4 || testResult?.startsWith("Linked") == true || source == "auto") {
+                        when (at) {
+                            2 -> Tara.store.prefs.change { it.copy(ownerName = owner.trim()) }
+                            3 -> Tara.store.prefs.change { it.copy(aiSource = source) }
+                            6 -> Tara.store.prefs.change { it.copy(language = language) }
+                            7 -> Tara.store.prefs.change { it.copy(persona = persona) }
+                        }
+                        at++
+                    }
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun VoicePreview(language: String) {
+    val c = LocalContext.current
+    var voice by remember { mutableStateOf<TextToSpeech?>(null) }
+    DisposableEffect(Unit) {
+        val tts = TextToSpeech(c) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                val locale = if (language == "hi-IN" || language == "hinglish") Locale("hi", "IN") else Locale.ENGLISH
+                voice?.language = locale
+            }
+        }
+        voice = tts
+        onDispose { tts.stop(); tts.shutdown() }
+    }
+    Press("Preview voice", Modifier.padding(top = 12.dp), tone = Tone.PLAIN) {
+        val locale = if (language == "hi-IN" || language == "hinglish") Locale("hi", "IN") else Locale.ENGLISH
+        voice?.language = locale
+        val text = if (locale.language == "hi") "Namaste, main Raj hoon." else "Hello, I'm Raj."
+        voice?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "raj-preview")
     }
 }

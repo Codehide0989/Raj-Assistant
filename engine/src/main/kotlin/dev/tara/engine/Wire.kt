@@ -65,6 +65,7 @@ data class Offer(val id: String, val name: String, val context: Int?, val sight:
 /** The chat format FreeAI speaks, which most other services speak too. Pure text in, pure text out, so all of it is tested without a network. */
 object Wire {
     const val FREEAI = "https://www.freeai.com/api/v1"
+    const val GEMINI = "https://generativelanguage.googleapis.com/v1beta/openai"
     const val QUICK = "auto/chat:free"
     /** Slower to start than [QUICK], and far better at telling what a screen means: 35 of 38 sensible steps against 11 of 19. */
     const val STEADY = "cheaperinference/beam-contributor"

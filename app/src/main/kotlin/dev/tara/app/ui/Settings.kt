@@ -50,7 +50,13 @@ private val Need.look: Pair<Glyph, Domain>
     }
 
 /** The English someone speaks. She only offers English, the first one is what she starts with. */
-internal val TONGUES = listOf("en-IN" to "English (India)", "en-US" to "English, US", "en-GB" to "English, UK")
+internal val TONGUES = listOf(
+    "hinglish" to "Hinglish",
+    "hi-IN" to "Hindi",
+    "en-IN" to "English (India)",
+    "en-US" to "English, US",
+    "en-GB" to "English, UK",
+)
 
 /** One of a few choices on a line, the chosen one in ink. */
 @OptIn(ExperimentalLayoutApi::class)
